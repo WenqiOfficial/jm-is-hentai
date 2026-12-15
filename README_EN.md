@@ -24,10 +24,10 @@
 
 ## ✨ Features
 
-- 🔍 **Smart Search**: Input a JMComic ID or E-Hentai keyword to parse and retrieve manga metadata (cover, author, and full tag lists) in one click.
-- 🚄 **Cross-Platform Transfer**: Integrated cross-station search matching manga across E-Hentai, PicACG, and nHentai for seamless transitions.
+- 🔍 **Search** by JMComic ID, E-Hentai keyword or gallery URL, PicACG keyword, or nHentai keyword, ID or gallery URL. The home page displays the first match.
+- 🚄 **Cross-platform transfer** searches the other three platforms by title. Switch tabs or edit the keyword to see matching comics.
 - 🌍 **Automated Tag Translation**: Powered by the `EhTagTranslation` engine, supporting translation between Chinese, English, and Japanese, with local IndexedDB caching and silent hot updates.
-- 🛡️ **Stateless Proxy**: Utilizes Cloudflare Workers as an API proxy layer to bypass CORS restrictions, perform on-the-fly AES decryption, and guarantee privacy without caching user search logs.
+- 🛡️ **Local sessions** let each user sign in with their own PicACG account. The Worker does not store credentials.
 - 🎨 **Modern UI**: Fluid glassmorphism UI with responsive layouts, incorporating performance fallbacks via `prefers-reduced-motion` and smart NSFW blur protection.
 
 ---
@@ -43,6 +43,18 @@
 ## 🚀 Deployment & Usage
 
 The project is split into the frontend (`frontend`) and the backend proxy (`worker`).
+
+### Search modes
+
+Main searches and transfers share a single setting. New users start in Auto. The app keeps existing Direct and API preferences and leaves current results visible when you change modes.
+
+| Mode | Request handling |
+| --- | --- |
+| Auto | Connect directly when supported and use the API if the connection fails or direct access is unavailable. Empty results, rate limits and expired sessions do not trigger a retry through the API. |
+| Direct | Contact the original site only. If direct access fails, show a link to the site's search page or gallery. This mode skips the Worker and the cover proxy. |
+| API | Use the Worker for searches and details. PicACG forwarding still requires consent. |
+
+JMComic ID lookups, JMComic transfer searches and E-Hentai gallery links support direct access. E-Hentai keyword searches and nHentai lookups require the API. In Auto and API modes, covers load from the source first. Non-PicACG covers can use an image proxy for retries and color extraction.
 
 ### ☁️ One-Click Deployment (Recommended)
 
@@ -89,6 +101,12 @@ npm run worker:deploy
 
 ---
 
+## PicACG Sign-in and Privacy
+
+Sign in from Settings or when you first search PicACG. The browser sends your account and password directly to the PicACG web endpoint `picaapi.part26.art`. The app saves only the session token in this browser's `localStorage`. Signing out in Settings or receiving an expired-session response removes the token and clears PicACG results.
+
+If a direct connection fails in Auto mode or you choose API mode, the Worker can forward your token and search terms only after you grant permission. Direct mode never requests or uses forwarding permission. Permission applies only to the current page and account, and expires on reload or sign-out. The Worker does not receive your password or write tokens to logs, caches or databases.
+
 ## 🔌 Core API Endpoints
 
 Through your deployed Worker proxy, you can call the following APIs (see `START.md` for details):
@@ -97,6 +115,8 @@ Through your deployed Worker proxy, you can call the following APIs (see `START.
 - `GET /api/jmcomic/search?q={keyword}` - Search for JMComic galleries
 - `GET /api/ehentai/search?q={keyword}` - Search for E-Hentai listings
 - `GET /api/ehentai/gallery?gid={gid}&token={token}` - Fetch E-Hentai gallery metadata
+- `GET /api/nhentai/search?q={keyword}` - Search nHentai. Append `&details=1` to include the first match's artist and tags.
+- `POST /api/picacg/search` - Forward a same-origin PicACG search when the user grants permission.
 
 ---
 
