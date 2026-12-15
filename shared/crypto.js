@@ -8,7 +8,7 @@ import CryptoJS from 'crypto-js';
 
 export const APP_TOKEN_SECRET = '18comicAPP';
 export const APP_DATA_SECRET = '185Hcomic3PAPP7R';
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.8.2';
 
 export const API_DOMAIN_SERVER_SECRET = "diosfjckwpqpdfjkvnqQjsik";
 export const API_DOMAIN_SERVER_URLS = [
@@ -19,10 +19,11 @@ export const API_DOMAIN_SERVER_URLS = [
 ];
 
 export const FALLBACK_API_SOURCES = [
-  'www.cdnaspa.club',
-  'www.cdnaspa.vip',
-  'www.cdnplaystation6.cc',
-  'www.cdnplaystation6.vip',
+  'www.cdnutc.club',
+  'www.cdnutc.cc',
+  'www.cdngwc.net',
+  'www.cdngwc.club',
+  'www.cdnutc.me',
 ];
 
 /**
@@ -82,12 +83,15 @@ export const stripNonAsciiPrefix = (text) => {
  * Normalize an API source domain
  */
 export const normalizeApiSource = (source) => {
+  if (Array.isArray(source)) source = source[0];
+  if (typeof source !== 'string') return '';
   const trimmed = source.trim();
   if (!trimmed) return "";
   try {
-    return new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`).host;
+    const url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+    return ['http:', 'https:'].includes(url.protocol) ? url.host : '';
   } catch {
-    return trimmed.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    return '';
   }
 };
 
@@ -98,17 +102,22 @@ export const normalizeApiSources = (sources) => {
 let memoryCachedSources = null;
 let lastMemoryFetchTime = 0;
 
+export function requestDeadline(timeout, signal) {
+  const deadline = AbortSignal.timeout(timeout);
+  return signal && AbortSignal.any ? AbortSignal.any([signal, deadline]) : deadline;
+}
+
 /**
  * Fetch the latest API sources from the domain server texts.
  * Uses localStorage (in browser) or memory cache (in worker) for 1 hour.
  */
-export const fetchLatestApiSources = async (timeout = 5000) => {
+export const fetchLatestApiSources = async (timeout = 5000, signal) => {
   const now = Date.now();
-  const cacheKey = 'jmcomic_api_sources';
+  const cacheKey = 'jmcomic_api_sources_v2';
   const cacheTTL = 3600000; // 1 hour
 
   // Check memory cache first
-  if (memoryCachedSources && now - lastMemoryFetchTime < cacheTTL) {
+  if (memoryCachedSources?.length && now - lastMemoryFetchTime < cacheTTL) {
     return memoryCachedSources;
   }
 
@@ -116,10 +125,10 @@ export const fetchLatestApiSources = async (timeout = 5000) => {
   if (typeof localStorage !== 'undefined') {
     try {
       const stored = JSON.parse(localStorage.getItem(cacheKey));
-      if (stored && stored.timestamp && now - stored.timestamp < cacheTTL) {
-        memoryCachedSources = stored.sources;
+      if (stored?.timestamp && now - stored.timestamp < cacheTTL && Array.isArray(stored.sources)) {
+        memoryCachedSources = normalizeApiSources(stored.sources);
         lastMemoryFetchTime = stored.timestamp;
-        return stored.sources;
+        if (memoryCachedSources.length) return memoryCachedSources;
       }
     } catch (e) {
       // ignore localStorage errors
@@ -127,13 +136,14 @@ export const fetchLatestApiSources = async (timeout = 5000) => {
   }
 
   for (const url of API_DOMAIN_SERVER_URLS) {
+    signal?.throwIfAborted();
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(timeout) });
+      const response = await fetch(url, { signal: requestDeadline(timeout, signal) });
       if (!response.ok) continue;
-      const encryptedText = stripNonAsciiPrefix(await response.text());
+      const encryptedText = stripNonAsciiPrefix((await response.text()).trim());
       const decodedText = decodeDataText(encryptedText, "", API_DOMAIN_SERVER_SECRET);
       const data = JSON.parse(decodedText);
-      const sources = normalizeApiSources(data.Server ?? []);
+      const sources = normalizeApiSources([data.Server, data.jm3_Server].filter(Array.isArray).flat());
       
       if (sources.length > 0) {
         memoryCachedSources = sources;
@@ -141,10 +151,9 @@ export const fetchLatestApiSources = async (timeout = 5000) => {
         
         // Save to localStorage if in browser
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(cacheKey, JSON.stringify({
-            timestamp: now,
-            sources: sources
-          }));
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify({ timestamp: now, sources }));
+          } catch {}
         }
         return sources;
       }

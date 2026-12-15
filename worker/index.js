@@ -1,5 +1,14 @@
 import { searchEhentai, fetchEhentaiGallery } from './ehentai.js';
 import { searchJmcomic, fetchJmcomicSources, fetchJmcomicAlbum } from './jmcomic.js';
+import { searchNhentai } from './nhentai.js';
+import { relayPicacgSearch } from './picacg.js';
+import { PICA_RELAY } from '../shared/picacg.js';
+
+const searches = new Map([
+  ['/api/ehentai/search', searchEhentai],
+  ['/api/jmcomic/search', query => searchJmcomic(query)],
+  ['/api/nhentai/search', searchNhentai],
+]);
 
 const getCorsHeaders = (request) => {
   const origin = request.headers.get("Origin");
@@ -21,13 +30,15 @@ const getCorsHeaders = (request) => {
 };
 
 const createResponse = (body, request, init = {}) => {
-  const headers = { ...init.headers, ...getCorsHeaders(request) };
+  const headers = { 'Cache-Control': 'no-store', ...init.headers, ...getCorsHeaders(request) };
   return new Response(body, { ...init, headers });
 };
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    if (url.pathname === PICA_RELAY) return relayPicacgSearch(request);
 
     if (request.method === "OPTIONS") {
       return createResponse(null, request, {
@@ -38,21 +49,18 @@ export default {
       });
     }
 
-    // --- E-Hentai ---
-    if (url.pathname === '/api/ehentai/search') {
-      const q = url.searchParams.get('q');
-      if (!q) {
-        return createResponse(JSON.stringify({ results: [] }), request, {
-          headers: { "Content-Type": "application/json" }
-        });
-      }
+    const search = searches.get(url.pathname);
+    if (search) {
+      const query = url.searchParams.get('q')?.trim();
       try {
-        const results = await searchEhentai(q);
+        const results = query ? await search(query, url.searchParams.get('details') === '1') : [];
         return createResponse(JSON.stringify({ results }), request, {
           headers: { "Content-Type": "application/json" }
         });
-      } catch (e) {
-        return createResponse(JSON.stringify({ results: [], error: e.message }), request, {
+      } catch (error) {
+        console.error('Search failed', url.pathname, error.name);
+        return createResponse(JSON.stringify({ results: [], error: 'Upstream search failed' }), request, {
+          status: error.status === 429 ? 429 : 502,
           headers: { "Content-Type": "application/json" }
         });
       }
@@ -73,32 +81,13 @@ export default {
         });
       } catch (e) {
         return createResponse(JSON.stringify({ error: e.message }), request, {
-          status: 500,
+          status: e.status === 429 ? 429 : 502,
           headers: { "Content-Type": "application/json" }
         });
       }
     }
 
     // --- JMComic ---
-    if (url.pathname === '/api/jmcomic/search') {
-      const q = url.searchParams.get('q');
-      if (!q) {
-        return createResponse(JSON.stringify({ results: [] }), request, {
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-      try {
-        const results = await searchJmcomic(q);
-        return createResponse(JSON.stringify({ results }), request, {
-          headers: { "Content-Type": "application/json" }
-        });
-      } catch (e) {
-        return createResponse(JSON.stringify({ results: [], error: e.message }), request, {
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-    }
-
     if (url.pathname === '/api/jmcomic/sources') {
       try {
         const sources = await fetchJmcomicSources();
@@ -119,15 +108,22 @@ export default {
 
       try {
         const album = await fetchJmcomicAlbum(jmId);
+        if (!album) {
+          return createResponse(JSON.stringify({ code: 404, message: 'Album not found' }), request, {
+            status: 404,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
         return createResponse(JSON.stringify({ code: 200, data: album }), request, {
           headers: { "Content-Type": "application/json" }
         });
       } catch (e) {
+        const status = e.status === 429 ? 429 : 502;
         return createResponse(JSON.stringify({
-          code: 502,
+          code: status,
           message: `Fetch Error: ${e.message}`
         }), request, { 
-          status: 502, 
+          status,
           headers: { "Content-Type": "application/json" } 
         });
       }
