@@ -1,6 +1,8 @@
-import { fetchAlbumInfo } from './jmcomic.js';
+import { FALLBACK_API_SOURCES, fetchAlbumInfo } from './jmcomic.js';
 import { WebGLBackground } from './webgl-background.js';
-import { searchEhentai, fetchEhentaiGallery } from './ehentai.js';
+import { searchEhentai } from './ehentai.js';
+import { coverProxyUrl, initSearchMode, searchMode, searchNhentai } from './search.js';
+import { initPicacg, searchPicacg } from './picacg.js';
 import { initI18n, t, getCurrentLang, setI18nText, setI18nPlaceholder, setI18nTitle, I18nError } from './i18n.js';
 import { translateTag, checkAndUpdateTags } from './tag-translator.js';
 import { initLogoInteractivity, setLogoCentered } from './logo.js';
@@ -8,6 +10,7 @@ import { showToast } from './toast.js';
 import { bindStorage, transitionManager, setupClickOutside } from './utils.js';
 import { initJellyTrackers } from './ui/jelly-tracker.js';
 import { initUniversalMobileInput } from './ui/mobile-input.js';
+import { initSearchEmpty } from './ui/search-empty.js';
 import { initTransferPanel } from './transfer-panel.js';
 import { initPwaVersioning } from './pwa-update.js';
 import no18Icon from '../image/no18.png';
@@ -68,31 +71,23 @@ if (document.readyState === 'complete') {
 
 function initApp() {
   initI18n();
+  initSearchMode();
   // === DOM References ===
   const input = document.getElementById('jm-id-input');
   const searchBtn = document.getElementById('search-btn');
   const visualContent = document.getElementById('visual-content');
+  const waitingVisual = visualContent.firstElementChild;
   const resultContainer = document.getElementById('result-container');
+  const resultStack = resultContainer.querySelector('.result-stack');
   const loadingIndicator = document.getElementById('loading-indicator');
   const errorMsg = document.getElementById('error-msg');
+  const searchEmpty = document.getElementById('search-empty');
+  const emptyState = initSearchEmpty(searchEmpty);
   const comicInfo = document.getElementById('comic-info');
 
   // Initialize new modules
   initUniversalMobileInput();
-  const { triggerTransfer } = initTransferPanel();
-
-  // Add specific listener for input placeholder side-effect
-  document.querySelectorAll('.platform-toggle').forEach(el => {
-    el.addEventListener('change', (e) => {
-      if (e.target.name === 'platform') {
-        if (e.target.value === 'eh') {
-          setI18nPlaceholder(input, 'search.input_eh');
-        } else {
-          setI18nPlaceholder(input, 'search.input_jm');
-        }
-      }
-    });
-  });
+  const { triggerTransfer, resetTransfer, clearPicacg } = initTransferPanel();
 
   const comicTitle = document.getElementById('comic-title');
   const comicAuthor = document.getElementById('comic-author');
@@ -106,16 +101,22 @@ function initApp() {
   // === State Management for Reactive Re-rendering ===
   let currentAlbumData = null;
   let currentPlatformState = null;
+  let currentSearchId = 0;
 
   // === Search Memory Restore ===
-  const lastPlatform = bindStorage('last_platform', document.querySelectorAll('input[name="platform"]'), 'jm');
-  const lastKeyword = bindStorage('last_keyword', [input], '');
-  
-  if (lastPlatform === 'eh') {
-    setI18nPlaceholder(input, 'search.input_eh');
-  } else {
-    setI18nPlaceholder(input, 'search.input_jm');
-  }
+  const radios = document.querySelectorAll('input[name="platform"]');
+  const setPlaceholder = platform => setI18nPlaceholder(input, `search.input_${platform}`);
+  const lastPlatform = bindStorage('last_platform', radios, 'jm', setPlaceholder);
+  bindStorage('last_keyword', [input], '');
+  setPlaceholder(lastPlatform);
+  initPicacg(expired => {
+    if (currentPlatformState === 'picacg') {
+      resetSearch();
+      if (expired) showError(new I18nError('pica.expired'));
+    } else {
+      clearPicacg(expired);
+    }
+  });
 
   initJellyTrackers();
 
@@ -147,18 +148,33 @@ function initApp() {
   }
 
   /** Platform-specific display configuration */
+  const galleryTitle = (album, query) => album.title_jpn || album.title || query;
+  const galleryAuthor = (album, platform) => album.author
+    ? `${t('comic.author')}: ${album.author}`
+    : `${t('comic.source')}: ${t(`platform.${platform}`)}`;
   const PLATFORM_CONFIG = {
     jm: {
       getAuthor: (album) => `${t('comic.author')}: ${(album.author || []).join(', ') || t('comic.unknown')}`,
       getTitle: (album, query) => album.name || `JMComic - ${query}`,
       getLinkIcon: 'fa-solid fa-book-open',
-      getLinkText: () => t('comic.read_jm'),
     },
     eh: {
       getAuthor: (album) => album.uploader ? `${t('comic.uploader')}: ${album.uploader}` : `${t('comic.source')}: E-Hentai`,
-      getTitle: (album, query) => album.title_jpn || album.title || query,
+      getTitle: galleryTitle,
       getLinkIcon: 'fa-solid fa-paw',
-      getLinkText: () => t('comic.read_eh'),
+      search: searchEhentai,
+    },
+    nhentai: {
+      getAuthor: galleryAuthor,
+      getTitle: galleryTitle,
+      getLinkIcon: 'fa-solid fa-n',
+      search: searchNhentai,
+    },
+    picacg: {
+      getAuthor: galleryAuthor,
+      getTitle: galleryTitle,
+      getLinkIcon: 'fa-solid fa-pepper-hot',
+      search: searchPicacg,
     },
   };
 
@@ -185,7 +201,7 @@ function initApp() {
 
   /**
    * Populate the comic info panel. Extracted to eliminate 2x duplication.
-   * @param {string} platform - 'jm' or 'eh'
+   * @param {string} platform
    * @param {Object} album - Album data object
    * @param {string} linkHref - URL for the read button
    * @param {string} query - Original search query (for title fallback)
@@ -195,11 +211,11 @@ function initApp() {
     const lang = getCurrentLang();
 
     comicTitle.textContent = config.getTitle(album, query);
-    comicAuthor.textContent = config.getAuthor(album);
+    comicAuthor.textContent = config.getAuthor(album, platform);
 
     renderTags(album.tags || [], lang, true);
     jmLink.href = linkHref;
-    jmLink.innerHTML = `<i class="${config.getLinkIcon}"></i> ${config.getLinkText()}`;
+    jmLink.innerHTML = `<i class="${config.getLinkIcon}"></i> <span data-i18n="comic.read_${platform}">${t(`comic.read_${platform}`)}</span>`;
   }
 
   window.addEventListener('languageChanged', (e) => {
@@ -207,8 +223,7 @@ function initApp() {
     const config = PLATFORM_CONFIG[currentPlatformState];
     if (!config) return;
 
-    comicAuthor.textContent = config.getAuthor(currentAlbumData);
-    jmLink.innerHTML = `<i class="${config.getLinkIcon}"></i> ${config.getLinkText()}`;
+    comicAuthor.textContent = config.getAuthor(currentAlbumData, currentPlatformState);
     renderTags(currentAlbumData.tags || [], e.detail.lang, false);
   });
 
@@ -216,7 +231,10 @@ function initApp() {
   //  Fade Transition Helpers
   // ============================================
 
-  const smoothStateSwitch = transitionManager.smoothStateSwitch.bind(transitionManager);
+  const resultStates = [loadingIndicator, errorMsg, searchEmpty, comicInfo];
+  const showResult = state => transitionManager.smoothStateSwitch(
+    resultStack, resultStates, state, state === errorMsg ? 'block' : 'flex'
+  );
 
   // ============================================
   //  WebGL Background
@@ -241,10 +259,6 @@ function initApp() {
   const settingsBtn = document.getElementById('settings-btn');
   const settingsPanel = document.getElementById('settings-panel');
   
-  // --- Search Engine Selection ---
-  const dataSourceRadios = document.getElementsByName('datasource');
-  let fetchMode = bindStorage('datasource', dataSourceRadios, 'api', (val) => fetchMode = val);
-
   const nsfwBlurToggle = document.getElementById('nsfw-blur-toggle');
   let autoBlurNsfw = true;
   if (nsfwBlurToggle) {
@@ -266,25 +280,22 @@ function initApp() {
   //  Vibrant.js Color Extraction
   // ============================================
 
-  const updateVisual = (album) => {
+  const updateVisual = (album, platform, mode) => {
     visualContent.innerHTML = '';
     visualContent.classList.remove('placeholder');
 
-    let rawImgUrl;
-    if (album._source_domain === 'eh') {
-      rawImgUrl = album._thumbnail || 'https://ehgt.org/g/ehgt.png';
-    } else {
-      const cdnDomain = album._source_domain || 'www.cdnaspa.vip';
-      rawImgUrl = `https://${cdnDomain}/media/albums/${album.id}_3x4.jpg`;
-    }
-    const proxyImgUrl = `https://img.1224630.xyz/?url=${encodeURIComponent(rawImgUrl)}`;
+    const cdnDomain = album._source_domain || FALLBACK_API_SOURCES[0];
+    const rawImgUrl = platform === 'jm'
+      ? `https://${cdnDomain}/media/albums/${album.id}_3x4.jpg`
+      : album.thumb || album.thumbnail;
 
     const displayImg = document.createElement('img');
-    displayImg.src = rawImgUrl;
-    displayImg.alt = album.name || 'Cover';
+    displayImg.alt = comicTitle.textContent;
     
     displayImg.onerror = () => {
-      if (displayImg.src !== proxyImgUrl) {
+      if (!visualContent.contains(displayImg)) return;
+      const proxyImgUrl = coverProxyUrl(platform, rawImgUrl, mode);
+      if (proxyImgUrl && displayImg.src !== proxyImgUrl) {
         displayImg.src = proxyImgUrl;
       } else {
         visualContent.innerHTML = `<span><i class="fa-solid fa-image-slash"></i> <span data-i18n="comic.no_cover">${t('comic.no_cover')}</span></span>`;
@@ -298,11 +309,16 @@ function initApp() {
     };
 
     visualContent.appendChild(displayImg);
+    if (!rawImgUrl) {
+      displayImg.onerror();
+      return;
+    }
+    displayImg.src = rawImgUrl;
 
     if (autoBlurNsfw) {
       let isNsfw = false;
       const tags = album.tags || [];
-      if (album._source_domain === 'eh') {
+      if (platform === 'eh') {
         const cat = album.category || '';
         isNsfw = cat.toLowerCase() !== 'non-h';
       } else {
@@ -340,14 +356,15 @@ function initApp() {
         visualContent.appendChild(overlay);
       }
     }
-    if (typeof Vibrant !== 'undefined') {
-      const proxyImg = new Image();
-      proxyImg.crossOrigin = 'Anonymous';
-      proxyImg.src = proxyImgUrl;
+    if (platform !== 'picacg' && typeof Vibrant !== 'undefined') {
+      const paletteImage = new Image();
+      paletteImage.crossOrigin = 'anonymous';
+      paletteImage.src = coverProxyUrl(platform, rawImgUrl, mode) || rawImgUrl;
       
-      proxyImg.onload = () => {
-        const vibrant = new Vibrant(proxyImg, { quality: 1 });
+      paletteImage.onload = () => {
+        const vibrant = new Vibrant(paletteImage, { quality: 1 });
         vibrant.getPalette().then(palette => {
+          if (!visualContent.contains(displayImg)) return;
           let c1 = [160, 196, 255]; 
           let c2 = [255, 198, 255];
           let c3 = [253, 255, 182];
@@ -396,80 +413,67 @@ function initApp() {
   //  Search Logic
   // ============================================
 
-  let currentSearchId = 0;
+  function resetSearch() {
+    currentSearchId++;
+    currentAlbumData = null;
+    currentPlatformState = null;
+    emptyState.clear();
+    resetTransfer();
+    resultContainer.style.display = 'none';
+    comicTitle.textContent = '';
+    comicAuthor.textContent = '';
+    comicTags.replaceChildren();
+    jmLink.removeAttribute('href');
+    visualContent.replaceChildren(waitingVisual);
+    visualContent.classList.add('placeholder');
+    setI18nText(waitingVisual.querySelector('[data-i18n]'), 'visual.waiting');
+  }
 
   const handleSearch = async () => {
-    const searchId = ++currentSearchId;
-    
     const currentPlatform = document.querySelector('input[name="platform"]:checked')?.value || 'jm';
     let query = input.value.trim();
 
-      if (currentPlatform === 'jm') {
-      query = query.replace(/\D/g, '');
-      if (!query) {
-        showError(new I18nError('alert.empty_jm'));
-        return;
-      }
-    } else {
-      if (!query) {
-        showError(new I18nError('alert.empty_eh'));
-        return;
-      }
+    if (currentPlatform === 'jm') {
+      query = query.match(/\/album\/(\d+)/i)?.[1] || query.replace(/\D/g, '');
+    }
+    if (!query) {
+      const key = currentPlatform === 'jm' ? 'alert.empty_jm' : 'alert.empty_keyword';
+      if (currentPlatformState) showToast(t(key), 'warning');
+      else showError(new I18nError(key));
+      return;
     }
 
     // Show result area & loading, hide previous results
+    resetSearch();
+    const searchId = currentSearchId;
+    const isCurrent = () => searchId === currentSearchId;
+    const options = { mode: searchMode, isCurrent, detailed: true };
+    currentPlatformState = currentPlatform;
     resultContainer.style.display = 'block';
-    smoothStateSwitch(resultContainer.querySelector('.result-stack'), [errorMsg, comicInfo], loadingIndicator, 'flex');
+    showResult(loadingIndicator);
 
     try {
+      let album;
+      let link;
       if (currentPlatform === 'jm') {
-        const album = await fetchAlbumInfo(query, fetchMode);
-        
-        if (searchId !== currentSearchId) return; // Discard if overridden
-
-        currentAlbumData = album;
-        currentPlatformState = 'jm';
-
-        smoothStateSwitch(resultContainer.querySelector('.result-stack'), [loadingIndicator, errorMsg], comicInfo, 'flex');
-        populateComicInfo('jm', album, `https://18comic.vip/album/${query}`, query);
-        updateVisual(album);
-
-        // Trigger transfer panel search
-        triggerTransfer(album, currentPlatform);
-      } else if (currentPlatform === 'eh') {
-        const results = await searchEhentai(query);
-        if (searchId !== currentSearchId) return; // Discard if overridden
-
-        if (!results || results.length === 0) {
-          throw new I18nError('alert.no_eh_gallery');
-        }
-
-        const baseAlbum = results[0];
-        const galleryDetails = await fetchEhentaiGallery(baseAlbum.gid, baseAlbum.token);
-        if (searchId !== currentSearchId) return; // Discard if overridden
-
-        const album = galleryDetails || baseAlbum;
-        const tags = album.tags || [];
-
-        currentAlbumData = { ...album, tags };
-        currentPlatformState = 'eh';
-
-        smoothStateSwitch(resultContainer.querySelector('.result-stack'), [loadingIndicator, errorMsg], comicInfo, 'flex');
-        populateComicInfo('eh', { ...album, tags }, baseAlbum.url || '#', query);
-
-        updateVisual({
-          id: query,
-          name: comicTitle.textContent,
-          _source_domain: 'eh',
-          _thumbnail: album.thumb || baseAlbum.thumbnail,
-          category: album.category,
-          tags,
-        });
-
-        triggerTransfer(album, currentPlatform);
+        album = await fetchAlbumInfo(query, options);
+        link = `https://18comic.vip/album/${query}`;
+      } else {
+        const results = await PLATFORM_CONFIG[currentPlatform].search(query, options);
+        if (!isCurrent()) return;
+        if (!results.length) throw new I18nError('alert.no_gallery');
+        album = results[0];
+        link = album.url;
       }
+      if (!isCurrent()) return;
+      currentAlbumData = album;
+      showResult(comicInfo);
+      populateComicInfo(currentPlatform, album, link, query);
+      updateVisual(album, currentPlatform, options.mode);
+      triggerTransfer(album, currentPlatform);
     } catch (err) {
-      if (searchId !== currentSearchId) return; // Discard if overridden
+      if (!isCurrent()) return;
+      if (emptyState.showForError(err, currentPlatform, query)) return showResult(searchEmpty);
       showError(err);
     }
   };
@@ -483,7 +487,7 @@ function initApp() {
       errorMsg.removeAttribute('data-i18n-params');
       errorMsg.textContent = err.message || err;
     }
-    smoothStateSwitch(resultContainer.querySelector('.result-stack'), [loadingIndicator, comicInfo], errorMsg, 'block');
+    showResult(errorMsg);
   };
 
   searchBtn.addEventListener('click', handleSearch);

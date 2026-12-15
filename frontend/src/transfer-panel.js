@@ -1,7 +1,9 @@
 import { t, I18nError, setI18nText } from './i18n.js';
 import { getTransferTargets } from './transfer.js';
+import { coverProxyUrl, searchMode } from './search.js';
 import { transitionManager } from './utils.js';
 import { jellyObserver, syncJellyTracker } from './ui/jelly-tracker.js';
+import { initSearchEmpty } from './ui/search-empty.js';
 
 export function initTransferPanel() {
   const smoothStateSwitch = transitionManager.smoothStateSwitch.bind(transitionManager);
@@ -11,17 +13,65 @@ export function initTransferPanel() {
   const transferResults = document.getElementById('transfer-results');
   const transferLoading = document.getElementById('transfer-loading');
   const transferEmpty = document.getElementById('transfer-empty');
+  const emptyState = initSearchEmpty(transferEmpty);
   const transferError = document.getElementById('transfer-error');
   const transferErrorMsg = document.getElementById('transfer-error-msg');
-  const transferComingSoon = document.getElementById('transfer-coming-soon');
-  const transferCard = document.getElementById('transfer-card');
   const transferKeywordInput = document.getElementById('transfer-keyword-input');
   const transferSearchBtn = document.getElementById('transfer-search-btn');
   const transferContent = document.getElementById('transfer-content');
 
   let transferTargets = [];
   let activeTransferTab = null;
+  let activeTransferMode = null;
   let transferCache = {};
+  let currentTransferSearchId = 0;
+  let pendingExit = null;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const ALL_STATES = [transferLoading, transferEmpty, transferError, transferResults];
+  const blurToggle = document.getElementById('nsfw-blur-toggle');
+  const updateBlur = () => transferResults.classList.toggle('blur-covers', blurToggle.checked);
+  blurToggle.addEventListener('change', updateBlur);
+  updateBlur();
+
+  function hideTransferPanel() {
+    transferArea.style.display = 'none';
+    emptyState.clear();
+    transferResults.replaceChildren();
+    transferTabs.replaceChildren();
+    transferKeywordInput.value = '';
+  }
+
+  function resetTransfer() {
+    currentTransferSearchId++;
+    activeTransferTab = null;
+    transferCache = {};
+    if (pendingExit) return;
+    if (transferArea.style.display === 'none' || reducedMotion.matches) {
+      hideTransferPanel();
+      return;
+    }
+
+    transferArea.inert = true;
+    const finished = document.startViewTransition
+      ? document.startViewTransition(hideTransferPanel).finished
+      : transferArea.animate(
+          { opacity: 0, transform: 'translateY(30px) scale(0.97)' },
+          { duration: 250, easing: 'ease-in' }
+        ).finished.then(hideTransferPanel, hideTransferPanel);
+    pendingExit = finished.finally(() => { pendingExit = null; });
+  }
+
+  function clearPicacg(expired) {
+    for (const key of Object.keys(transferCache)) {
+      if (key.startsWith('picacg_')) delete transferCache[key];
+    }
+    if (transferResults.dataset.platform === 'picacg') transferResults.replaceChildren();
+    if (activeTransferTab !== 'picacg') return;
+    currentTransferSearchId++;
+    emptyState.clear();
+    setI18nText(transferErrorMsg, expired ? 'pica.expired' : 'pica.login_required');
+    smoothStateSwitch(transferContent, ALL_STATES, transferError, 'flex');
+  }
 
   function extractSearchCandidates(title) {
     if (!title) return [];
@@ -44,6 +94,10 @@ export function initTransferPanel() {
   }
 
   async function triggerTransfer(album, sourcePlatform) {
+    const transferId = ++currentTransferSearchId;
+    if (pendingExit) await pendingExit;
+    if (transferId !== currentTransferSearchId) return;
+
     transferTargets = getTransferTargets(sourcePlatform);
     transferCache = {};
     activeTransferTab = null;
@@ -53,39 +107,22 @@ export function initTransferPanel() {
       return;
     }
 
-    let candidatesMap = {};
-    let fallbackTitle = '';
-
-    if (sourcePlatform === 'eh') {
-      const jmCandidates = extractSearchCandidates(album.title_jpn || album.title);
-      const nhentaiCandidates = extractSearchCandidates(album.title || album.title_jpn);
-      candidatesMap = {
-        'jm': jmCandidates,
-        'nhentai': nhentaiCandidates,
-        'picacg': jmCandidates
-      };
-      fallbackTitle = album.title_jpn || album.title || '';
-    } else {
-      const defaultCandidates = extractSearchCandidates(album.name || '');
-      candidatesMap = {
-        'eh': defaultCandidates,
-        'nhentai': defaultCandidates,
-        'picacg': defaultCandidates
-      };
-      fallbackTitle = album.name || '';
-    }
-
-    const firstTargetCandidates = candidatesMap[transferTargets[0].id] || [];
+    const fallbackTitle = album.name || album.title_jpn || album.title || '';
+    const candidates = extractSearchCandidates(fallbackTitle);
+    const english = extractSearchCandidates(album.title || fallbackTitle);
+    const candidatesFor = id => ['eh', 'nhentai'].includes(id) ? english : candidates;
+    const firstTargetCandidates = candidatesFor(transferTargets[0].id);
     transferKeywordInput.value = firstTargetCandidates[0] || fallbackTitle;
 
     transferTabs.innerHTML = '<div class="jelly-tracker"></div>';
     transferTargets.forEach((target, idx) => {
       const btn = document.createElement('button');
-      const targetCandidates = candidatesMap[target.id] || [];
+      const targetCandidates = candidatesFor(target.id);
+      const labelKey = `platform.${target.id}`;
       btn.className = 'transfer-tab' + (idx === 0 ? ' active' : '');
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
-      btn.innerHTML = `<i class="${target.icon}"></i> <span data-i18n="${target.labelKey}">${t(target.labelKey)}</span>`;
+      btn.innerHTML = `<i class="${target.icon}"></i> <span data-i18n="${labelKey}">${t(labelKey)}</span>`;
       btn.addEventListener('click', () => switchTransferTab(target.id, targetCandidates));
       transferTabs.appendChild(btn);
     });
@@ -94,37 +131,22 @@ export function initTransferPanel() {
     requestAnimationFrame(() => requestAnimationFrame(() => syncJellyTracker(transferTabs)));
 
     const revealTransferPanel = () => {
+      if (transferId !== currentTransferSearchId) return;
+      transferArea.inert = false;
       transferArea.style.display = 'flex';
       switchTransferTab(transferTargets[0].id, firstTargetCandidates);
     };
 
-    if (transferArea.style.display === 'none') {
-      if (document.startViewTransition) {
-        document.startViewTransition(() => revealTransferPanel());
-      } else {
-        revealTransferPanel();
-      }
+    if (transferArea.style.display === 'none' && document.startViewTransition && !reducedMotion.matches) {
+      document.startViewTransition(revealTransferPanel);
     } else {
       revealTransferPanel();
     }
   }
 
-  let currentTransferSearchId = 0;
-  async function handleTransferSearch() {
-    if (!activeTransferTab) return;
+  function handleTransferSearch() {
     const keyword = transferKeywordInput.value.trim();
-    if (!keyword) return;
-    
-    const searchId = ++currentTransferSearchId;
-
-    try {
-      const tabId = activeTransferTab;
-      activeTransferTab = null;
-      await switchTransferTab(tabId, [keyword]);
-    } catch (err) {
-      if (searchId !== currentTransferSearchId) return;
-      console.error(err);
-    }
+    if (activeTransferTab && keyword) void switchTransferTab(activeTransferTab, [keyword], true);
   }
 
   transferSearchBtn.addEventListener('click', handleTransferSearch);
@@ -132,12 +154,15 @@ export function initTransferPanel() {
     if (e.key === 'Enter') handleTransferSearch();
   });
 
-  async function switchTransferTab(tabId, candidatesOrKeyword) {
-    const candidates = Array.isArray(candidatesOrKeyword) ? [...candidatesOrKeyword] : [candidatesOrKeyword];
-    if (candidates.length === 0) return;
-
-    if (activeTransferTab === tabId) return;
+  async function switchTransferTab(tabId, candidates, refresh = false) {
+    const mode = searchMode;
+    const sameSearch = activeTransferTab === tabId && activeTransferMode === mode;
+    if (!candidates.length || (!refresh && sameSearch && transferError.style.display === 'none')) return;
+    const searchId = ++currentTransferSearchId;
+    const options = { mode, isCurrent: () => searchId === currentTransferSearchId };
     activeTransferTab = tabId;
+    activeTransferMode = mode;
+    emptyState.clear();
 
     let activeBtn = null;
     transferTabs.querySelectorAll('.transfer-tab').forEach((btn, idx) => {
@@ -154,109 +179,59 @@ export function initTransferPanel() {
     const target = transferTargets.find(t => t.id === tabId);
     if (!target) return;
 
-    const ALL_STATES = [transferLoading, transferEmpty, transferError, transferComingSoon, transferResults];
-
-    if (tabId === 'picacg') {
-      smoothStateSwitch(transferContent, ALL_STATES, transferComingSoon, 'flex');
-      return;
-    }
-
     for (let i = 0; i < candidates.length; i++) {
       const comicTitle = candidates[i];
       transferKeywordInput.value = comicTitle;
       
-      const cacheKey = `${tabId}_${comicTitle}`;
+      const cacheKey = `${tabId}_${mode}_${comicTitle}`;
 
-      if (transferCache[cacheKey]) {
-        const results = transferCache[cacheKey];
-        if (results.length > 0 || i === candidates.length - 1) {
-          renderTransferResults(results, tabId);
-          return;
+      if (refresh) delete transferCache[cacheKey];
+      let results = transferCache[cacheKey];
+      if (!results) {
+        await smoothStateSwitch(transferContent, ALL_STATES, transferLoading, 'flex');
+        if (searchId !== currentTransferSearchId) return;
+        try {
+          results = await target.searchFn(comicTitle, options);
+        } catch (error) {
+          if (searchId !== currentTransferSearchId) return;
+          if (emptyState.showForError(error, tabId, comicTitle)) {
+            return smoothStateSwitch(transferContent, ALL_STATES, transferEmpty, 'flex');
+          }
+          const key = error instanceof I18nError ? error.i18nKey : 'transfer.error_default';
+          setI18nText(transferErrorMsg, key, error.i18nParams);
+          return smoothStateSwitch(transferContent, ALL_STATES, transferError, 'flex');
         }
-        continue;
-      }
-
-      await smoothStateSwitch(transferContent, ALL_STATES, transferLoading, 'flex');
-
-      let lastError = null;
-      try {
-        const results = await target.searchFn(comicTitle);
+        if (searchId !== currentTransferSearchId) return;
         transferCache[cacheKey] = results;
-
-        if (activeTransferTab !== tabId) return;
-
-        if (results && results.length > 0) {
-          renderTransferResults(results, tabId);
-          return;
-        }
-      } catch (err) {
-        console.warn('Transfer search error:', err);
-        lastError = err;
       }
 
-      if (i < candidates.length - 1) {
-        if (lastError) {
-          if (lastError instanceof I18nError) {
-            setI18nText(transferErrorMsg, lastError.i18nKey, lastError.i18nParams);
-          } else {
-            transferErrorMsg.removeAttribute('data-i18n');
-            transferErrorMsg.removeAttribute('data-i18n-params');
-            transferErrorMsg.textContent = lastError.message || lastError;
-          }
-          await smoothStateSwitch(transferContent, ALL_STATES, transferError, 'flex');
-        } else {
-          setI18nText(transferEmpty.querySelector('p'), 'alert.auto_empty');
-          await smoothStateSwitch(transferContent, ALL_STATES, transferEmpty, 'flex');
-        }
-        
-        if (activeTransferTab !== tabId) return;
-        
-        await new Promise(r => setTimeout(r, 1200));
-        
-        if (activeTransferTab !== tabId) return;
-      } else {
-        if (lastError) {
-          if (lastError instanceof I18nError) {
-            setI18nText(transferErrorMsg, lastError.i18nKey, lastError.i18nParams);
-          } else {
-            transferErrorMsg.removeAttribute('data-i18n');
-            transferErrorMsg.removeAttribute('data-i18n-params');
-            transferErrorMsg.textContent = lastError.message || lastError;
-          }
-          await smoothStateSwitch(transferContent, ALL_STATES, transferError, 'flex');
-          return;
-        }
+      if (results.length) return renderTransferResults(results, searchId, mode);
+      const retry = i < candidates.length - 1 && transferKeywordInput.value === comicTitle;
+      if (retry) emptyState.set('alert.auto_empty');
+      else emptyState.set('transfer.empty', tabId, comicTitle);
+      await smoothStateSwitch(transferContent, ALL_STATES, transferEmpty, 'flex');
+      if (!retry || searchId !== currentTransferSearchId) return;
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      if (searchId !== currentTransferSearchId) return;
+      if (transferKeywordInput.value !== comicTitle) {
+        emptyState.set('transfer.empty', tabId, comicTitle);
+        return;
       }
-    }
-    
-    if (activeTransferTab === tabId) {
-      setI18nText(transferEmpty.querySelector('p'), 'transfer.empty');
-      smoothStateSwitch(transferContent, ALL_STATES, transferEmpty, 'flex');
     }
   }
 
-  async function renderTransferResults(results, tabId) {
-    const ALL_STATES = [transferLoading, transferEmpty, transferError, transferComingSoon, transferResults];
-    
+  async function renderTransferResults(results, searchId, mode) {
     if (transferResults.style.display !== 'none' && transferResults.classList.contains('fade-in')) {
       transferContent.style.height = transferContent.offsetHeight + 'px';
       transferContent.style.overflow = 'hidden';
 
       transferResults.classList.remove('fade-in');
       await new Promise(r => setTimeout(r, 200));
-      if (activeTransferTab !== tabId) {
-        transferContent.style.height = '';
-        transferContent.style.overflow = '';
-        return;
-      }
+      if (searchId !== currentTransferSearchId) return;
     }
 
     transferResults.innerHTML = '';
-
-    if (!results || results.length === 0) {
-      smoothStateSwitch(transferContent, ALL_STATES, transferEmpty, 'flex');
-      return;
-    }
+    transferResults.dataset.platform = activeTransferTab;
 
     results.forEach((item, index) => {
       const a = document.createElement('a');
@@ -270,11 +245,11 @@ export function initTransferPanel() {
         const thumb = document.createElement('img');
         thumb.className = 'transfer-result-thumb';
         thumb.src = item.thumbnail;
-        const proxyUrl = `https://img.1224630.xyz/?url=${encodeURIComponent(item.thumbnail)}`;
+        const platform = activeTransferTab;
         thumb.onerror = () => {
-          if (thumb.src !== proxyUrl) {
-            thumb.src = proxyUrl;
-          }
+          thumb.onerror = null;
+          const proxy = coverProxyUrl(platform, item.thumbnail, mode);
+          if (proxy) thumb.src = proxy;
         };
         thumb.alt = '';
         thumb.loading = 'lazy';
@@ -285,12 +260,8 @@ export function initTransferPanel() {
       info.className = 'transfer-result-info';
       const title = document.createElement('div');
       title.className = 'transfer-result-title';
-      if (item._i18nKey) {
-        setI18nText(title, item._i18nKey, item._i18nParams);
-      } else if (item.title || item.name) {
+      if (item.title || item.name) {
         title.textContent = item.title || item.name;
-        title.removeAttribute('data-i18n');
-        title.removeAttribute('data-i18n-params');
       } else {
         setI18nText(title, 'comic.untitled');
       }
@@ -312,5 +283,5 @@ export function initTransferPanel() {
     transferCache = {};
   });
 
-  return { triggerTransfer };
+  return { triggerTransfer, resetTransfer, clearPicacg };
 }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Hentai车站 — JMComic 编号检索工具，快速查询漫画信息">
+  <meta name="description" content="Hentai车站 — JMComic、E-Hentai、nHentai 和哔咔漫画跨站检索">
   <meta name="theme-color" content="#A0C4FF">
   <title>Hentai车站</title>
   <link rel="icon" href="./favicon.ico" type="image/x-icon">
@@ -43,18 +43,24 @@
              role="menu"
              aria-label="数据源设置">
           <div class="settings-section">
-            <h4 data-i18n="settings.datasource"><i class="fa-solid fa-server"></i> 数据源设置</h4>
-            <div class="glass-pill-group">
+            <h4 id="search-mode-title" data-i18n="settings.datasource"><i class="fa-solid fa-server"></i> 检索模式</h4>
+            <div class="glass-pill-group search-modes" role="radiogroup"
+                 aria-labelledby="search-mode-title" aria-describedby="search-mode-note">
               <div class="jelly-tracker"></div>
               <label class="glass-pill active">
-                <input type="radio" name="datasource" value="api" checked>
-                <span data-i18n="settings.ds_api">API 代理</span>
+                <input type="radio" name="datasource" value="auto" checked>
+                <span data-i18n="settings.ds_auto">自动</span>
               </label>
               <label class="glass-pill">
-                <input type="radio" name="datasource" value="frontend">
-                <span data-i18n="settings.ds_frontend">前端直连</span>
+                <input type="radio" name="datasource" value="direct">
+                <span data-i18n="settings.ds_direct">直连</span>
+              </label>
+              <label class="glass-pill">
+                <input type="radio" name="datasource" value="api">
+                <span data-i18n="settings.ds_api">API</span>
               </label>
             </div>
+            <p id="search-mode-note" aria-live="polite"></p>
           </div>
           
           <hr class="settings-divider">
@@ -91,6 +97,12 @@
               <span class="switch-slider"></span>
             </label>
           </div>
+
+          <hr class="settings-divider">
+
+          <button id="picacg-account" class="jelly-btn small">
+            <i class="fa-solid fa-pepper-hot"></i> <span data-i18n="pica.login">登录哔咔</span>
+          </button>
 
           <hr class="settings-divider">
 
@@ -138,6 +150,14 @@
               <input type="radio" name="platform" value="eh">
               <i class="fa-solid fa-paw"></i> E-Hentai
             </label>
+            <label class="platform-btn">
+              <input type="radio" name="platform" value="nhentai">
+              <i class="fa-solid fa-n"></i> <span data-i18n="platform.nhentai">nHentai</span>
+            </label>
+            <label class="platform-btn">
+              <input type="radio" name="platform" value="picacg">
+              <i class="fa-solid fa-pepper-hot"></i> <span data-i18n="platform.picacg">哔咔漫画</span>
+            </label>
           </div>
 
           <div class="input-group">
@@ -146,7 +166,7 @@
                    data-input-context="search"
                    placeholder="输入 JMComic 编号..."
                    class="rounded-input"
-                   aria-label="JMComic 编号输入" />
+                   aria-label="检索词或编号" />
             <button id="search-btn" class="jelly-btn" aria-label="搜索漫画">
               <i class="fa-solid fa-magnifying-glass"></i> <span data-i18n="search.button">检索</span>
             </button>
@@ -160,6 +180,8 @@
               </div>
 
               <div class="error-msg fade-element" id="error-msg" style="display: none;"></div>
+
+              <div class="search-empty fade-element" id="search-empty" style="display: none;"></div>
 
               <div class="comic-info fade-element" id="comic-info" style="display: none;">
                 <h2 id="comic-title" class="comic-title"></h2>
@@ -209,19 +231,11 @@
               <p data-i18n="transfer.loading">正在模糊检索...</p>
             </div>
 
-            <div class="transfer-empty fade-element" id="transfer-empty" style="display: none;">
-              <i class="fa-solid fa-cloud-moon"></i>
-              <p data-i18n="transfer.empty">暂无匹配结果</p>
-            </div>
+            <div class="search-empty fade-element" id="transfer-empty" style="display: none;"></div>
 
             <div class="transfer-error fade-element" id="transfer-error" style="display: none;">
               <i class="fa-solid fa-triangle-exclamation"></i>
               <p id="transfer-error-msg" data-i18n="transfer.error_default">请求失败</p>
-            </div>
-
-            <div class="transfer-coming-soon fade-element" id="transfer-coming-soon" style="display: none;">
-              <i class="fa-solid fa-clock"></i>
-              <p data-i18n="transfer.coming_soon">即将支持，敬请期待</p>
             </div>
 
             <div class="transfer-results fade-element" id="transfer-results" style="display: none;">
@@ -232,6 +246,52 @@
       </div>
     </div>
   </main>
+
+  <template id="search-empty-template">
+    <i class="fa-solid fa-cloud-moon" aria-hidden="true"></i>
+    <p></p>
+    <a class="jelly-btn alt small-btn" target="_blank" rel="noopener noreferrer">
+      <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+      <span></span>
+    </a>
+  </template>
+
+  <dialog id="picacg-dialog" class="card glass-card account-dialog"
+          aria-labelledby="picacg-heading" aria-describedby="picacg-note">
+    <form method="dialog" id="picacg-form" novalidate>
+      <h2 class="card-title">
+        <i class="fa-solid fa-pepper-hot" aria-hidden="true"></i>
+        <span id="picacg-heading" data-i18n="pica.login">登录哔咔</span>
+      </h2>
+      <div id="picacg-fields" class="input-group">
+        <div class="account-field">
+          <label for="picacg-email">
+            <i class="fa-solid fa-user" aria-hidden="true"></i>
+            <span class="fa-sr-only" data-i18n="pica.account">哔咔账号</span>
+          </label>
+          <input id="picacg-email" class="rounded-input" type="text" data-i18n-placeholder="pica.account"
+                 required autocomplete="off" autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="account-field">
+          <label for="picacg-password">
+            <i class="fa-solid fa-lock" aria-hidden="true"></i>
+            <span class="fa-sr-only" data-i18n="pica.password">密码</span>
+          </label>
+          <input id="picacg-password" class="rounded-input" type="password" data-i18n-placeholder="pica.password"
+                 required autocomplete="off">
+        </div>
+      </div>
+      <p id="picacg-error" class="error-msg" role="alert" hidden></p>
+      <p class="account-note" id="picacg-note" data-i18n="pica.local"></p>
+      <div class="account-actions">
+        <button class="jelly-btn alt" type="button" id="picacg-cancel" data-i18n="action.cancel">取消</button>
+        <button class="jelly-btn" type="submit" id="picacg-submit">
+          <i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>
+          <span data-i18n="pica.submit">登录</span>
+        </button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Mobile Secondary Input Modal -->
   <div id="mobile-input-modal" class="mobile-input-modal is-hidden" role="dialog" aria-modal="true" aria-label="文本输入">
@@ -254,9 +314,11 @@
     <p id="footer-text-container"></p>
   </footer>
 
-  <script src="https://cdnjs.snrat.com/ajax/libs/node-vibrant/3.1.6/vibrant.min.js"></script>
+  <script src="https://cdnjs.snrat.com/ajax/libs/node-vibrant/3.1.6/vibrant.min.js"
+          integrity="sha384-xglTO/8Oa3fXW5xzsGkQbc0ofkFDkEwusRGEKsNk+DHlAeoH6cbU8Pu/1KhMAVqz" crossorigin="anonymous"></script>
   <!-- OpenCC for Traditional to Simplified Tag Conversion -->
-  <script src="https://cdn.jsdmirror.com/npm/opencc-js/dist/umd/t2cn.js"></script>
+  <script src="https://cdn.jsdmirror.com/npm/opencc-js@1.4.2/dist/umd/t2cn.js"
+          integrity="sha384-IugpbZh+VOI7q1jpBvi6c8LInvRkG/8ejRGi86/0krPeP0twlulCOqtKYBzt97MX" crossorigin="anonymous"></script>
   <script type="module" src="./src/main.js"></script>
   <script type="module" src="./src/footer.js"></script>
 </body>

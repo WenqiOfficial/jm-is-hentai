@@ -357,6 +357,8 @@ body.mask-active .menu-toggle {
   border-radius: 20px;
   padding: 16px;
   width: 250px;
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
   transform-origin: top left;
 
@@ -411,6 +413,22 @@ body.mask-active .menu-toggle {
   margin-bottom: 8px;
   position: relative;
   z-index: 1;
+}
+
+.search-modes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.search-modes .glass-pill.active span {
+  color: var(--btn-text-color, var(--text-dark));
+}
+
+#search-mode-note {
+  color: var(--text-light);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .glass-pill {
@@ -731,9 +749,8 @@ body.mask-active .menu-toggle {
 .platform-toggle {
   position: relative;
   z-index: 1; /* Keep above glare */
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   margin-bottom: 24px;
   
@@ -741,7 +758,7 @@ body.mask-active .menu-toggle {
   border: 1px solid var(--glass-border);
   border-radius: 29px;
   padding: 4px;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
   margin-left: auto;
   margin-right: auto;
@@ -753,6 +770,7 @@ body.mask-active .menu-toggle {
   cursor: pointer;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   user-select: none;
   color: var(--text-light); /* Improved inactive contrast */
@@ -786,6 +804,156 @@ body.mask-active .menu-toggle {
 
 .platform-btn.active, .transfer-tab.active {
   color: var(--btn-text-color, white);
+}
+
+@media (max-width: 420px) {
+  .operation-area .card, .transfer-area .card, .card.account-dialog {
+    padding: 28px 20px;
+  }
+  .platform-btn, .transfer-tab {
+    padding: 10px 6px;
+    font-size: 14px;
+  }
+}
+
+html:has(.account-dialog[open]) {
+  overflow: hidden;
+}
+
+.account-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: calc(100% - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text-dark);
+}
+
+.account-dialog .input-group[hidden] {
+  display: none;
+}
+
+.account-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.account-field label {
+  position: absolute;
+  left: 22px;
+  color: var(--text-light);
+  cursor: text;
+  transition: color 0.3s ease;
+}
+
+.account-field:focus-within label {
+  color: var(--text-dark);
+}
+
+.account-field .rounded-input {
+  padding-left: 52px;
+  --input-border: color-mix(in srgb, var(--primary-color) 30%, var(--glass-border));
+}
+
+.account-field .rounded-input:focus-visible {
+  outline: none !important;
+}
+
+.account-dialog .error-msg {
+  margin-bottom: 16px;
+}
+
+.account-note {
+  margin-bottom: 24px;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  color: var(--text-light);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.account-dialog:has(.input-group[hidden]) .account-note {
+  color: var(--text-dark);
+  font-size: 16px;
+}
+
+.account-actions {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 12px;
+}
+
+.account-actions .jelly-btn {
+  padding-inline: 12px;
+  color: var(--btn-text-color, var(--text-dark));
+}
+
+.account-actions .jelly-btn.alt {
+  color: var(--btn-text-color-alt, var(--text-dark));
+}
+
+.account-actions .jelly-btn:disabled {
+  cursor: progress;
+  opacity: 0.8;
+}
+
+@media (max-width: 420px) {
+  .account-actions .jelly-btn {
+    font-size: 16px;
+    padding-inline: 8px;
+    text-wrap: balance;
+  }
+}
+
+@media (max-height: 480px) {
+  .card.account-dialog {
+    padding-block: 20px;
+    max-height: calc(100dvh - 16px);
+  }
+  .account-dialog .card-title,
+  .account-dialog .input-group,
+  .account-dialog .account-note {
+    margin-bottom: 12px;
+  }
+  .account-dialog .input-group {
+    gap: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .account-dialog, .account-dialog::backdrop {
+    opacity: 0;
+    transition: opacity 0.25s ease, transform 0.35s var(--spring-easing),
+                display 0.25s allow-discrete, overlay 0.25s allow-discrete;
+  }
+  .account-dialog {
+    transform: translateY(12px) scale(0.97);
+  }
+  .account-dialog[open], .account-dialog[open]::backdrop {
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    .account-dialog[open], .account-dialog[open]::backdrop {
+      opacity: 0;
+    }
+    .account-dialog[open] {
+      transform: translateY(12px) scale(0.97);
+    }
+  }
+  .account-dialog .error-msg:not([hidden]) {
+    animation: slideUpFade 0.3s var(--ease-out-expo);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-actions .jelly-btn.bounce {
+    animation: none;
+  }
 }
 
 /* ===== Input ===== */
@@ -996,8 +1164,17 @@ body.mask-active .menu-toggle {
 /* Mobile: stack below operation area */
 @media (max-width: 1023px) {
   .transfer-area {
-    animation: slideUpFade 0.5s var(--ease-out-expo) both;
     margin-top: 20px;
+  }
+}
+
+@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+  .transfer-area {
+    animation: slideUpFade 0.5s var(--ease-out-expo) both;
+  }
+
+  ::view-transition-old(transfer-area) {
+    animation: slideUpFade 0.25s ease-out reverse both;
   }
 }
 
@@ -1076,8 +1253,8 @@ body.mask-active .menu-toggle {
 }
 
 .transfer-loading,
-.transfer-empty,
-.transfer-coming-soon {
+.search-empty,
+.transfer-error {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1087,10 +1264,19 @@ body.mask-active .menu-toggle {
   text-align: center;
 }
 
-.transfer-empty i,
-.transfer-coming-soon i {
+.search-empty > i,
+.transfer-error i {
   font-size: 32px;
   opacity: 0.5;
+}
+
+.search-empty .jelly-btn {
+  color: var(--btn-text-color-alt, var(--text-dark));
+  text-decoration: none;
+}
+
+.search-empty a:not([href]) {
+  display: none;
 }
 
 /* Transfer Result Items */
@@ -1131,6 +1317,10 @@ body.mask-active .menu-toggle {
   border-radius: 10px;
   background: var(--glass-surface);
   overflow: hidden;
+}
+
+.blur-covers .transfer-result-thumb {
+  filter: blur(5px) brightness(0.75);
 }
 
 .transfer-result-info {
@@ -1294,6 +1484,12 @@ body.mask-active .menu-toggle {
 /* ============================================
    Mobile Secondary Input Modal
    ============================================ */
+.account-dialog::backdrop, .mobile-input-modal {
+  background: rgba(255, 255, 255, 0.4);
+  -webkit-backdrop-filter: blur(24px) brightness(0.9);
+  backdrop-filter: blur(24px) brightness(0.9);
+}
+
 .mobile-input-modal {
   position: fixed;
   top: 0;
@@ -1301,9 +1497,6 @@ body.mask-active .menu-toggle {
   width: 100vw;
   height: 100vh;
   z-index: 10000;
-  background: rgba(255, 255, 255, 0.4);
-  -webkit-backdrop-filter: blur(24px) brightness(0.9);
-  backdrop-filter: blur(24px) brightness(0.9);
   display: flex;
   flex-direction: column;
   opacity: 1;
@@ -1311,7 +1504,7 @@ body.mask-active .menu-toggle {
   transition: opacity 0.3s ease, visibility 0.3s;
 }
 
-[data-theme="dark"] .mobile-input-modal {
+[data-theme="dark"] .account-dialog::backdrop, [data-theme="dark"] .mobile-input-modal {
   background: rgba(0, 0, 0, 0.6);
   -webkit-backdrop-filter: blur(24px) brightness(0.6);
   backdrop-filter: blur(24px) brightness(0.6);

@@ -70,6 +70,7 @@ export function initUniversalMobileInput() {
     
     if (!target) return null;
     if (target.id === 'mobile-search-input') return null; // Ignore our own modal input
+    if (target.closest('dialog') || target.type === 'password') return null;
     
     if (target.tagName === 'INPUT') {
       const validTypes = ['text', 'search', 'number', 'email', 'password', 'tel', 'url'];

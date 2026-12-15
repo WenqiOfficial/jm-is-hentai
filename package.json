@@ -17,6 +17,7 @@
   "author": "WenqiOfficial",
   "license": "MIT",
   "dependencies": {
+    "@l2studio/picacomic-api": "0.2.1",
     "crypto-js": "^4.2.0"
   },
   "devDependencies": {
