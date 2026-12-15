@@ -29,9 +29,11 @@ export function initTransferPanel() {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const ALL_STATES = [transferLoading, transferEmpty, transferError, transferResults];
   const blurToggle = document.getElementById('nsfw-blur-toggle');
-  const updateBlur = () => transferResults.classList.toggle('blur-covers', blurToggle.checked);
-  blurToggle.addEventListener('change', updateBlur);
-  updateBlur();
+  blurToggle.addEventListener('change', () => {
+    transferResults.querySelectorAll('.transfer-cover-reveal').forEach(button => {
+      button.hidden = !blurToggle.checked;
+    });
+  });
 
   function hideTransferPanel() {
     transferArea.style.display = 'none';
@@ -220,6 +222,37 @@ export function initTransferPanel() {
     }
   }
 
+  function createTransferCover(thumbnail, platform, mode, link) {
+    const cover = document.createElement('span');
+    cover.className = 'transfer-result-cover';
+
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.className = 'transfer-cover-reveal';
+    reveal.hidden = !blurToggle.checked;
+    reveal.setAttribute('aria-describedby', link.id);
+    reveal.innerHTML = '<i class="fa-solid fa-eye" aria-hidden="true"></i><span class="fa-sr-only"></span>';
+    setI18nText(reveal.querySelector('span'), 'nsfw.view');
+    reveal.addEventListener('click', event => {
+      reveal.hidden = true;
+      if (event.detail === 0) link.focus({ preventScroll: true });
+    });
+
+    const thumb = document.createElement('img');
+    thumb.className = 'transfer-result-thumb';
+    thumb.alt = '';
+    thumb.loading = 'lazy';
+    thumb.onerror = () => {
+      const proxy = coverProxyUrl(platform, thumbnail, mode);
+      if (!proxy) return cover.remove();
+      thumb.onerror = () => cover.remove();
+      thumb.src = proxy;
+    };
+    thumb.src = thumbnail;
+    cover.append(reveal, thumb);
+    return cover;
+  }
+
   async function renderTransferResults(results, searchId, mode) {
     if (transferResults.style.display !== 'none' && transferResults.classList.contains('fade-in')) {
       transferContent.style.height = transferContent.offsetHeight + 'px';
@@ -234,30 +267,21 @@ export function initTransferPanel() {
     transferResults.dataset.platform = activeTransferTab;
 
     results.forEach((item, index) => {
-      const a = document.createElement('a');
-      a.className = 'transfer-result-item';
-      a.href = item.url || '#';
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.style.animationDelay = `${index * 0.06}s`;
+      const row = document.createElement('div');
+      row.className = 'transfer-result-item';
+      row.style.animationDelay = `${index * 0.06}s`;
+
+      const link = document.createElement('a');
+      link.className = 'transfer-result-info';
+      link.id = `transfer-result-${index}`;
+      link.href = item.url || '#';
+      link.target = '_blank';
+      link.rel = 'noopener';
 
       if (item.thumbnail) {
-        const thumb = document.createElement('img');
-        thumb.className = 'transfer-result-thumb';
-        thumb.src = item.thumbnail;
-        const platform = activeTransferTab;
-        thumb.onerror = () => {
-          thumb.onerror = null;
-          const proxy = coverProxyUrl(platform, item.thumbnail, mode);
-          if (proxy) thumb.src = proxy;
-        };
-        thumb.alt = '';
-        thumb.loading = 'lazy';
-        a.appendChild(thumb);
+        row.appendChild(createTransferCover(item.thumbnail, activeTransferTab, mode, link));
       }
 
-      const info = document.createElement('div');
-      info.className = 'transfer-result-info';
       const title = document.createElement('div');
       title.className = 'transfer-result-title';
       if (item.title || item.name) {
@@ -265,14 +289,13 @@ export function initTransferPanel() {
       } else {
         setI18nText(title, 'comic.untitled');
       }
-      info.appendChild(title);
-      a.appendChild(info);
+      link.appendChild(title);
 
       const arrow = document.createElement('i');
       arrow.className = 'fa-solid fa-chevron-right transfer-result-arrow';
-      a.appendChild(arrow);
-
-      transferResults.appendChild(a);
+      arrow.setAttribute('aria-hidden', 'true');
+      row.append(link, arrow);
+      transferResults.appendChild(row);
     });
 
     smoothStateSwitch(transferContent, ALL_STATES, transferResults, 'flex');
