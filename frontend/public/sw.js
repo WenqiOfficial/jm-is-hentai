@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hentai-station-pwa';
+const CACHE_NAME = 'hentai-station-pwa-v2';
 const PRECACHE_URLS = [
   '/',
   '/manifest.json',
@@ -13,12 +13,7 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(
-      keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-    ))
-  );
-  self.clients.claim();
+  event.waitUntil(Promise.all([caches.delete('hentai-station-pwa'), self.clients.claim()]));
 });
 
 self.addEventListener('message', (event) => {
@@ -28,10 +23,12 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || !event.request.destination ||
+      url.pathname.startsWith('/api/') || event.request.headers.has('authorization') ||
+      (event.request.destination === 'image' && url.origin !== self.location.origin)) {
     return;
   }
-
 
   if (event.request.mode === 'navigate') {
     event.respondWith((async () => {
@@ -39,7 +36,7 @@ self.addEventListener('fetch', (event) => {
 
       try {
         const networkResponse = await fetch(event.request);
-        event.waitUntil(cache.put(event.request, networkResponse.clone()));
+        if (networkResponse.ok) event.waitUntil(cache.put(event.request, networkResponse.clone()));
         return networkResponse;
       } catch (error) {
         const cachedResponse = await cache.match(event.request);
@@ -60,6 +57,7 @@ self.addEventListener('fetch', (event) => {
       }
 
       return fetch(event.request).then((networkResponse) => {
+        if (!networkResponse.ok) return networkResponse;
         const responseToCache = networkResponse.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseToCache));
         return networkResponse;
